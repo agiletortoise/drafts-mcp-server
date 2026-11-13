@@ -1,5 +1,46 @@
 import { executeAppleScript, escapeAppleScriptString, parseAppleScriptList } from './applescript.js';
 
+/**
+ * Flag colors, indexed by Drafts' numeric `flag type` value (0-6).
+ */
+export const FLAG_TYPE_COLORS = ['Orange', 'Red', 'Purple', 'Blue', 'Yellow', 'Green', 'Gray'] as const;
+
+export type FlagColor = typeof FLAG_TYPE_COLORS[number];
+
+/** Default flag type used by Drafts (Orange) */
+export const DEFAULT_FLAG_TYPE = 0;
+
+/**
+ * Get the color name for a numeric flag type. Unknown values fall back to the default.
+ */
+export function flagTypeToColor(flagType: number): FlagColor {
+  return FLAG_TYPE_COLORS[flagType] ?? FLAG_TYPE_COLORS[DEFAULT_FLAG_TYPE];
+}
+
+/**
+ * Resolve a flag type given as a number (0-6), a numeric string ("3"), or a color name
+ * (case-insensitive, "grey" accepted). Throws on anything else.
+ */
+export function resolveFlagType(value: number | string): number {
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && value >= 0 && value < FLAG_TYPE_COLORS.length) {
+      return value;
+    }
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return resolveFlagType(parseInt(trimmed, 10));
+    }
+    const normalized = trimmed.toLowerCase() === 'grey' ? 'gray' : trimmed.toLowerCase();
+    const idx = FLAG_TYPE_COLORS.findIndex(c => c.toLowerCase() === normalized);
+    if (idx !== -1) {
+      return idx;
+    }
+  }
+  const options = FLAG_TYPE_COLORS.map((c, i) => `${i}=${c}`).join(', ');
+  throw new Error(`Invalid flag type "${value}". Use a number 0-6 or a color name (${options}).`);
+}
+
 export interface Workspace {
   name: string;
   uuid?: string;
@@ -9,6 +50,10 @@ export interface DraftSummary {
   id: string;
   title: string;
   flagged: boolean;
+  /** Numeric flag type (0-6) */
+  flagType: number;
+  /** Color name for flagType, as shown in the Drafts UI */
+  flagColor: FlagColor;
   folder: 'inbox' | 'archive' | 'trash';
   tags: string[];
   /** Comma-separated string of tag names */
@@ -101,6 +146,7 @@ export async function getCurrentDraft(): Promise<Draft | null> {
         set props to props & "<<SEP>>TITLE:" & title of theDraft
         set props to props & "<<SEP>>CONTENT:" & content of theDraft
         set props to props & "<<SEP>>FLAGGED:" & flagged of theDraft
+        set props to props & "<<SEP>>FLAG_TYPE:" & (flag type of theDraft)
         set props to props & "<<SEP>>FOLDER:" & folder of theDraft
         set props to props & "<<SEP>>TAGS:" & ((tag list of theDraft) as string)
         set props to props & "<<SEP>>TAG_NAMES:" & tag names of theDraft
@@ -192,6 +238,7 @@ end formatDateToISO
 const summaryPropsScript = `set props to "ID:" & id of theDraft
         set props to props & "<<SEP>>TITLE:" & title of theDraft
         set props to props & "<<SEP>>FLAGGED:" & flagged of theDraft
+        set props to props & "<<SEP>>FLAG_TYPE:" & (flag type of theDraft)
         set props to props & "<<SEP>>FOLDER:" & folder of theDraft
         set props to props & "<<SEP>>TAGS:" & ((tag list of theDraft) as string)
         set props to props & "<<SEP>>TAG_NAMES:" & tag names of theDraft
@@ -290,8 +337,12 @@ export async function getDrafts(filter: DraftFilter): Promise<DraftSummary[]> {
 export async function createDraft(
   content: string,
   tags?: string[],
-  flagged?: boolean
+  flagged?: boolean,
+  flagType?: number | string
 ): Promise<string> {
+  const resolvedFlagType = flagType !== undefined ? resolveFlagType(flagType) : undefined;
+  // Setting a flag type implies the draft should be flagged
+  const shouldFlag = flagged === true || resolvedFlagType !== undefined;
   const escapedContent = escapeAppleScriptString(content);
   const tagList = tags && tags.length > 0 
     ? `{${tags.map(t => `"${escapeAppleScriptString(t)}"`).join(', ')}}` 
@@ -301,7 +352,8 @@ export async function createDraft(
     tell application "Drafts"
       set newDraft to make new draft with properties {content:"${escapedContent}"}
       ${tags && tags.length > 0 ? `set tag list of newDraft to ${tagList}` : ''}
-      ${flagged ? `set flagged of newDraft to true` : ''}
+      ${shouldFlag ? `set flagged of newDraft to true` : ''}
+      ${resolvedFlagType !== undefined ? `set flag type of newDraft to ${resolvedFlagType}` : ''}
       set theUUID to id of newDraft
       return theUUID
     end tell
@@ -325,6 +377,7 @@ export async function getDraft(uuid: string): Promise<Draft | null> {
         set props to props & "<<SEP>>TITLE:" & title of theDraft
         set props to props & "<<SEP>>CONTENT:" & content of theDraft
         set props to props & "<<SEP>>FLAGGED:" & flagged of theDraft
+        set props to props & "<<SEP>>FLAG_TYPE:" & (flag type of theDraft)
         set props to props & "<<SEP>>FOLDER:" & folder of theDraft
         set props to props & "<<SEP>>TAGS:" & ((tag list of theDraft) as string)
         set props to props & "<<SEP>>TAG_NAMES:" & tag names of theDraft
@@ -520,15 +573,23 @@ export async function searchDrafts(query: string): Promise<DraftSummary[]> {
 }
 
 /**
- * Flag or unflag a draft
+ * Flag or unflag a draft, optionally changing its flag type (color).
+ * The flag type is stored independently of the flagged state, so it can be
+ * set while unflagging too (it will apply the next time the draft is flagged).
  */
-export async function setDraftFlagged(uuid: string, flagged: boolean): Promise<boolean> {
+export async function setDraftFlagged(
+  uuid: string,
+  flagged: boolean,
+  flagType?: number | string
+): Promise<boolean> {
   const escapedUuid = escapeAppleScriptString(uuid);
+  const resolvedFlagType = flagType !== undefined ? resolveFlagType(flagType) : undefined;
 
   const script = `
     tell application "Drafts"
       try
         set targetDraft to draft id "${escapedUuid}"
+        ${resolvedFlagType !== undefined ? `set flag type of targetDraft to ${resolvedFlagType}` : ''}
         set flagged of targetDraft to ${flagged}
         return "SUCCESS"
       on error errMsg
@@ -662,6 +723,14 @@ function parseAppleScriptDate(dateStr: string): string {
   return dateStr;
 }
 
+function parseFlagTypeProps(raw: string | undefined): { flagType: number; flagColor: FlagColor } {
+  const parsed = parseInt(raw ?? '', 10);
+  const flagType = Number.isInteger(parsed) && parsed >= 0 && parsed < FLAG_TYPE_COLORS.length
+    ? parsed
+    : DEFAULT_FLAG_TYPE;
+  return { flagType, flagColor: flagTypeToColor(flagType) };
+}
+
 function parseSummaryProperties(propsStr: string): DraftSummary {
   const props: Record<string, string> = {};
   const parts = propsStr.split('<<SEP>>');
@@ -679,6 +748,7 @@ function parseSummaryProperties(propsStr: string): DraftSummary {
     id: props['ID'] || '',
     title: props['TITLE'] || '',
     flagged: props['FLAGGED'] === 'true',
+    ...parseFlagTypeProps(props['FLAG_TYPE']),
     folder: (props['FOLDER'] || 'inbox') as 'inbox' | 'archive' | 'trash',
     tags: props['TAGS'] ? props['TAGS'].split(', ').filter(t => t) : [],
     tagNames: props['TAG_NAMES'] || '',
@@ -714,6 +784,7 @@ function parseDraftProperties(propsStr: string): Draft {
     title: props['TITLE'] || '',
     content: props['CONTENT'] || '',
     flagged: props['FLAGGED'] === 'true',
+    ...parseFlagTypeProps(props['FLAG_TYPE']),
     folder: (props['FOLDER'] || 'inbox') as 'inbox' | 'archive' | 'trash',
     tags: props['TAGS'] ? props['TAGS'].split(', ').filter(t => t) : [],
     tagNames: props['TAG_NAMES'] || '',

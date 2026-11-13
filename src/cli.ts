@@ -58,7 +58,7 @@ function formatDraftRow(d: drafts.DraftSummary): string[] {
     d.id,
     truncate(d.title || '(untitled)', 40),
     d.folder,
-    d.flagged ? '\u2691' : '',
+    d.flagged ? `\u2691 ${d.flagColor}` : '',
     truncate(d.tags.join(', '), 30),
     shortDate(d.modificationDate),
   ];
@@ -77,6 +77,7 @@ function formatDraftDetail(d: drafts.Draft): string {
     `    Title: ${d.title || '(untitled)'}`,
     `   Folder: ${d.folder}`,
     `  Flagged: ${d.flagged ? 'yes' : 'no'}`,
+    `Flag Type: ${d.flagType} (${d.flagColor})`,
     `     Tags: ${d.tags.length > 0 ? d.tags.join(', ') : '(none)'}`,
     `  Created: ${shortDate(d.creationDate)}`,
     ` Modified: ${shortDate(d.modificationDate)}`,
@@ -211,8 +212,17 @@ program
   .description('Create a new draft')
   .option('--tag <tags...>', 'Tags to add')
   .option('--flagged', 'Flag the draft')
-  .action(async (content: string, opts: { tag?: string[]; flagged?: boolean }) => {
-    const uuid = await drafts.createDraft(content, opts.tag, opts.flagged);
+  .option('--flag-type <type>', `Flag type: 0-6 or color (${drafts.FLAG_TYPE_COLORS.join(', ')}); implies --flagged`)
+  .action(async (content: string, opts: { tag?: string[]; flagged?: boolean; flagType?: string }) => {
+    let flagType: number | undefined;
+    if (opts.flagType !== undefined) {
+      try {
+        flagType = drafts.resolveFlagType(opts.flagType);
+      } catch (e) {
+        fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+    const uuid = await drafts.createDraft(content, opts.tag, opts.flagged, flagType);
     console.log(uuid);
   });
 
@@ -263,13 +273,23 @@ program
 
 program
   .command('flag <uuid>')
-  .description('Flag or unflag a draft')
+  .description('Flag or unflag a draft, optionally setting its flag type')
   .option('--unflag', 'Unflag instead of flag')
-  .action(async (uuid: string, opts: { unflag?: boolean }) => {
+  .option('--flag-type <type>', `Flag type: 0-6 or color (${drafts.FLAG_TYPE_COLORS.join(', ')})`)
+  .action(async (uuid: string, opts: { unflag?: boolean; flagType?: string }) => {
     const flagged = !opts.unflag;
-    const success = await drafts.setDraftFlagged(uuid, flagged);
+    let flagType: number | undefined;
+    if (opts.flagType !== undefined) {
+      try {
+        flagType = drafts.resolveFlagType(opts.flagType);
+      } catch (e) {
+        fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+    const success = await drafts.setDraftFlagged(uuid, flagged, flagType);
     if (!success) fail(`Failed to ${flagged ? 'flag' : 'unflag'} draft ${uuid}`);
-    console.log(`${flagged ? 'Flagged' : 'Unflagged'} draft ${uuid}`);
+    const colorNote = flagType !== undefined ? ` (${drafts.flagTypeToColor(flagType)})` : '';
+    console.log(`${flagged ? 'Flagged' : 'Unflagged'} draft ${uuid}${colorNote}`);
   });
 
 program

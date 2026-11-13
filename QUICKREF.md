@@ -52,6 +52,7 @@ npm install -g @agiletortoise/drafts-mcp-server
 |------|----------------|
 | Flag draft | "Flag the draft with UUID abc-123" |
 | Unflag draft | "Unflag draft abc-123" |
+| Change flag color | "Make the flag on draft abc-123 blue" |
 | Archive draft | "Archive draft abc-123" |
 | Trash draft | "Move draft abc-123 to trash" |
 
@@ -82,7 +83,8 @@ npm install -g @agiletortoise/drafts-mcp-server
 {
   content: "Draft content here",
   tags?: ["tag1", "tag2"],        // Optional
-  flagged?: true                   // Optional
+  flagged?: true,                  // Optional
+  flagType?: "Blue"                // Optional: 0-6 or Orange, Red, Purple, Blue, Yellow, Green, Gray; also flags
 }
 ```
 
@@ -133,7 +135,8 @@ npm install -g @agiletortoise/drafts-mcp-server
 ```typescript
 {
   uuid: "draft-uuid-here",
-  flagged: true  // or false to unflag
+  flagged?: true,     // or false to unflag; defaults to true when flagType is given
+  flagType?: "Red"    // Optional: 0-6 or Orange, Red, Purple, Blue, Yellow, Green, Gray
 }
 ```
 

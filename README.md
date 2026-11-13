@@ -19,6 +19,8 @@ In addition to the MCP server, this package includes a standalone `drafts` CLI f
 
 ### CLI Installation
 
+This assumes you have node installed on your device. If you do not, install [Homebrew](https://brew.sh), and `brew install node` before following these instructions.
+
 ```bash
 # Install globally from npm
 npm install -g @agiletortoise/drafts-mcp-server
@@ -58,12 +60,14 @@ drafts search "meeting notes"
 drafts current
 drafts get <uuid>
 drafts create "Hello world" --tag notes --tag ideas --flagged
+drafts create "Urgent" --flag-type red   # --flag-type implies --flagged
 drafts update <uuid> "Updated content"
 drafts open <uuid>
 
 # Organize drafts
 drafts flag <uuid>
 drafts flag <uuid> --unflag
+drafts flag <uuid> --flag-type blue
 drafts archive <uuid>
 drafts inbox <uuid>
 drafts trash <uuid>
@@ -272,8 +276,23 @@ Create a new draft with content and optional tags.
   content: string;        // Required: Draft content
   tags?: string[];        // Optional: Array of tag names
   flagged?: boolean;      // Optional: Flag the draft
+  flagType?: number | string; // Optional: 0-6 or color name (see Flag Types); also flags the draft
 }
 ```
+
+##### Flag Types
+
+Drafts returned by any query tool include `flagType` (number) and `flagColor` (name). When creating or flagging a draft, `flagType` accepts either form (color names are case-insensitive), and setting it also flags the draft:
+
+| Value | Color  |
+|-------|--------|
+| 0     | Orange (default) |
+| 1     | Red    |
+| 2     | Purple |
+| 3     | Blue   |
+| 4     | Yellow |
+| 5     | Green  |
+| 6     | Gray   |
 
 #### `drafts_get_draft`
 Retrieve a specific draft by UUID.
@@ -337,12 +356,13 @@ Run a Drafts action on a specific draft.
 ### Draft Status
 
 #### `drafts_flag`
-Flag or unflag a draft.
+Flag or unflag a draft, and optionally change its flag type (color).
 
 ```typescript
 {
   uuid: string;           // Required: UUID of the draft
-  flagged: boolean;       // Required: true to flag, false to unflag
+  flagged?: boolean;      // Optional: true to flag, false to unflag (defaults to true when flagType is given)
+  flagType?: number | string; // Optional: 0-6 or color name (see Flag Types); omit to keep the current type
 }
 ```
 

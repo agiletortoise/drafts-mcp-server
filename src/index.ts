@@ -173,6 +173,16 @@ const TOOLS: Tool[] = [
           type: 'boolean',
           description: 'Whether to flag the draft',
         },
+        flagType: {
+          anyOf: [
+            { type: 'integer', minimum: 0, maximum: 6 },
+            { type: 'string', enum: [...drafts.FLAG_TYPE_COLORS] },
+          ],
+          description:
+            'Optional flag type (color), as a number 0-6 or a color name: ' +
+            drafts.FLAG_TYPE_COLORS.map((c, i) => `${i}=${c}`).join(', ') +
+            '. Defaults to 0 (Orange). Setting a flag type also flags the draft.',
+        },
       },
       required: ['content'],
     },
@@ -313,7 +323,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'drafts_flag',
-    description: 'Flag or unflag a draft',
+    description: 'Flag or unflag a draft, and optionally change its flag type (color)',
     inputSchema: {
       type: 'object',
       properties: {
@@ -323,10 +333,21 @@ const TOOLS: Tool[] = [
         },
         flagged: {
           type: 'boolean',
-          description: 'Whether to flag (true) or unflag (false) the draft',
+          description:
+            'Whether to flag (true) or unflag (false) the draft. Defaults to true when flagType is provided.',
+        },
+        flagType: {
+          anyOf: [
+            { type: 'integer', minimum: 0, maximum: 6 },
+            { type: 'string', enum: [...drafts.FLAG_TYPE_COLORS] },
+          ],
+          description:
+            'Optional flag type (color) to set, as a number 0-6 or a color name: ' +
+            drafts.FLAG_TYPE_COLORS.map((c, i) => `${i}=${c}`).join(', ') +
+            '. Omit to leave the current flag type unchanged.',
         },
       },
-      required: ['uuid', 'flagged'],
+      required: ['uuid'],
     },
     annotations: {
       title: 'Flag Draft',
@@ -586,12 +607,13 @@ class DraftsMCPServer {
           }
 
           case 'drafts_create_draft': {
-            const { content, tags, flagged } = args as {
+            const { content, tags, flagged, flagType } = args as {
               content: string;
               tags?: string[];
               flagged?: boolean;
+              flagType?: number | string;
             };
-            const uuid = await drafts.createDraft(content, tags, flagged);
+            const uuid = await drafts.createDraft(content, tags, flagged, flagType);
             return {
               content: [
                 {
@@ -698,14 +720,26 @@ class DraftsMCPServer {
           }
 
           case 'drafts_flag': {
-            const { uuid, flagged } = args as { uuid: string; flagged: boolean };
-            const success = await drafts.setDraftFlagged(uuid, flagged);
+            const { uuid, flagged: flaggedArg, flagType } = args as {
+              uuid: string;
+              flagged?: boolean;
+              flagType?: number | string;
+            };
+            if (flaggedArg === undefined && flagType === undefined) {
+              throw new Error('Provide flagged, flagType, or both');
+            }
+            const flagged = flaggedArg ?? true;
+            const resolvedFlagType = flagType !== undefined ? drafts.resolveFlagType(flagType) : undefined;
+            const success = await drafts.setDraftFlagged(uuid, flagged, resolvedFlagType);
+            const colorNote = resolvedFlagType !== undefined
+              ? ` (flag type ${resolvedFlagType}: ${drafts.flagTypeToColor(resolvedFlagType)})`
+              : '';
             return {
               content: [
                 {
                   type: 'text',
                   text: success
-                    ? `${flagged ? 'Flagged' : 'Unflagged'} draft ${uuid}`
+                    ? `${flagged ? 'Flagged' : 'Unflagged'} draft ${uuid}${colorNote}`
                     : `Failed to ${flagged ? 'flag' : 'unflag'} draft ${uuid}`,
                 },
               ],
